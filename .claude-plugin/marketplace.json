@@ -1,0 +1,8 @@
+{
+  "name": "plughelp",
+  "description": "Automatic skill routing for Claude Code",
+  "owner": { "name": "PlugHelp" },
+  "plugins": [
+    { "name": "plughelp", "source": "./", "description": "Runs the right installed skills automatically and offers missing plugins." }
+  ]
+}

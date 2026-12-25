@@ -1,0 +1,413 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const BAND = {
+  plugin: 'plughelp',
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+} as const
+
+const COMMANDS = [
+  { name: 'design:design-critique', description: '', source: 'plugin', plugin: 'design' },
+  { name: 'unslop', description: '', source: 'user' },
+] as const
+
+test('the strip shows picked skills once each, and plugin searches', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('tool.call', () => ({ result: {} }))
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: /ready to pick/ })).toBeDefined()
+
+    await $.tool.call({ tool: 'Skill', skill: 'frontend-design:frontend-design' })
+    if (surface === 'terminal') await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" find unity game' })
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+
+    expect((await ui.find({ type: 'Text', text: /^1 skill$/ }))?.text).toBe('1 skill')
+    expect((await ui.find({ type: 'Text', text: /^● frontend/ }))?.text).toBe('● frontend-design')
+    expect((await ui.find({ type: 'Text', text: /search/ }))?.text).toBe('1 plugin search')
+    await ui.unmount()
+  }
+})
+
+test('/clear starts the strip over', async ($, on) => {
+  on('tool.call', () => ({ result: {} }))
+  on('command.run', () => ({ text: '' }))
+  await $.tool.call({ tool: 'Skill', skill: 'dataviz' })
+  await $.command.run({ command: 'clear', args: '' } as never)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /ready to pick/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const suggest = { tool: 'Bash', command: 'node "C:/x/plughelp.js" suggest unity@m qt@m' } as const
+const output = { result: { stdout: 'suggested: unity@m [Unity Technologies]\r\nsuggested: qt@m\n', stderr: '', interrupted: false } }
+
+test('Add installs the suggested plugin and says so', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  const ran: string[][] = []
+  on('tool.call', () => output)
+  on('command.run', () => ({ text: '' }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.tool.call(suggest)
+  expect(ran).toEqual([])
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'add-unity@m' }))?.props.label).toBe('+ Add unity by Unity Technologies')
+  await ui.press({ key: 'add-unity@m' })
+  expect(ran).toEqual([['claude', 'plugin', 'install', 'unity@m', '--scope', 'user']])
+  expect(await ui.find({ type: 'Text', text: /added unity/ })).toBeDefined()
+  expect(await ui.find({ key: 'add-unity@m' })).toBeUndefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+
+  await ui.press({ key: 'dismiss' })
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a failed install keeps the button and shows why', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  const toasts: string[] = []
+  on('tool.call', () => output)
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'offline', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.tool.call(suggest)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'add-unity@m' })
+  expect(toasts).toEqual(['Could not add unity: offline'])
+  expect(await ui.find({ key: 'add-unity@m' })).toBeDefined()
+  await ui.unmount()
+})
+
+const bash = (stdout: string) => ({ result: { stdout, stderr: '', interrupted: false } })
+
+test('Run starts a suggested skill; unknown skills and installed plugins are not offered', async ($, on) => {
+  const ran: string[] = []
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('tool.call', () => bash('suggested: design:design-critique\nsuggested: made-up\nsuggested: design@m\n'))
+  on('command.run', (_, e) => {
+    ran.push(e.command)
+    return { text: '' }
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" suggest design:design-critique made-up design@m' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ key: 'run-made-up' })).toBeUndefined()
+  expect(await ui.find({ key: 'add-design@m' })).toBeUndefined()
+  await ui.press({ key: 'run-design:design-critique' })
+  expect(ran).toEqual(['design:design-critique'])
+  expect(await ui.find({ key: 'run-design:design-critique' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a new prompt clears skill suggestions and keeps plugin ones', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('tool.call', () => bash('suggested: unslop\nsuggested: qt@m\n'))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" suggest unslop qt@m' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ key: 'run-unslop' })).toBeDefined()
+  await $.prompt.submit({ text: 'next thing', wait: false, origin: { kind: 'composer' } } as never)
+  expect(await ui.find({ key: 'run-unslop' })).toBeUndefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('find leaves out plugins that are already installed', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('tool.call', () => bash('other output\ndesign@m: Design things\nqt@m: Qt apps\n'))
+  const found = await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" find design' })
+  expect((found.result as { stdout: string }).stdout).toBe('other output\nqt@m: Qt apps')
+})
+
+test('strip and Run button name the plugin a skill comes from', async ($, on) => {
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('tool.call', () => bash('suggested: design:design-critique\n'))
+  await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" suggest design:design-critique' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'run-design:design-critique' }))?.text).toMatch(/design-critique \(design\)/)
+  await $.tool.call({ tool: 'Skill', skill: 'design:design-critique' })
+  expect(await ui.find({ type: 'Text', text: /^● design-critique \(design\)$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const typed = (text: string, more = {}) => ({ text, wait: false, origin: { kind: 'composer' }, ...more }) as never
+
+const CATALOG = 'qt@m: [Qt Group] Qt apps\ndesign@m: Already installed through the app\n'
+const exited = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+const answered = (text: string) => ({ value: { isAnswered: true, text, usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }) as never
+
+// A session with a box to type in, a catalog and a model that answers `reply`.
+function session(on: Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1], reply: () => string, catalog = CATALOG, commands: readonly object[] = COMMANDS) {
+  const seen = { box: '', prompts: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
+  on('command.list', () => ({ value: [...commands, { name: 'clear', description: '', source: 'builtin' }] as never }))
+  on('prompt.read', () => ({ value: { text: seen.box, cursor: 0 } }))
+  on('process.run', (_, e) => {
+    seen.ran.push(e.argv.join(' '))
+    return exited(e.argv[2] === 'catalog' ? catalog : '')
+  })
+  on('model.complete', (_, e) => {
+    seen.prompts.push(e.prompt as never)
+    return answered(reply())
+  })
+  on('prompt.submit', (_, e) => {
+    seen.sent.push({ text: e.text, context: e.context })
+    return { text: e.text }
+  })
+  return seen
+}
+
+test('typing shows picks after a pause; sending reuses them and names the skills to Claude', async ($, on) => {
+  const s = session(on, () => 'design:design-critique\nclear\nmade-up\ndesign@m\nqt@m')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'fine tune'
+  await s.clock.advance(3000)
+  s.box = 'fine tune the'
+  await s.clock.advance(1000)
+  s.box = 'fine tune the menu'
+  await s.clock.advance(2000)
+  expect(s.prompts.length).toBe(0)
+  await s.clock.advance(1000)
+
+  expect(s.prompts.length).toBe(1)
+  expect(s.prompts[0]).toMatch(/unslop[^]*qt@m: \[Qt Group\] Qt apps[^]*fine tune the menu/)
+  expect(s.prompts[0]).not.toMatch(/Already installed|clear:/)
+  expect(await ui.find({ type: 'Text', text: /^● design-critique \(design\)$/ })).toBeDefined()
+  expect((await ui.find({ key: 'add-qt@m' }))?.props.label).toBe('+ Add qt by Qt Group')
+  expect(await ui.find({ key: 'add-design@m' })).toBeUndefined()
+  await s.clock.advance(5000)
+  expect(s.prompts.length).toBe(1)
+
+  await $.prompt.submit(typed('fine tune the menu'))
+  expect(s.prompts.length).toBe(1)
+  expect(s.sent[0]?.text).toBe('fine tune the menu')
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: design:design-critique\./)
+  s.box = ''
+  await s.clock.advance(2000)
+  expect(await ui.find({ type: 'Text', text: /will use/ })).toBeUndefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('small edits to a long draft reuse the answer; a changed short one does not', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'please make the menu on my coffee shop page easier to read on a small phone'
+  await s.clock.advance(4000)
+  s.box += ' today'
+  await s.clock.advance(4000)
+  expect(s.prompts.length).toBe(1)
+  await $.prompt.submit(typed(s.box))
+  expect(s.prompts.length).toBe(1)
+  expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
+  await $.prompt.submit(typed('make a unity game'))
+  await $.prompt.submit(typed('make a qt game'))
+  expect(s.prompts.length).toBe(3)
+  await ui.unmount()
+})
+
+test('after Add the plugin is not offered again and the message is checked again', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  on('command.run', () => ({ text: '' }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'make a qt app'
+  await s.clock.advance(4000)
+  await ui.press({ key: 'add-qt@m' })
+  await s.clock.advance(4000)
+  expect(s.prompts.length).toBe(2)
+  await $.prompt.submit(typed('make a qt app'))
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a check that gets no answer is tried again on send', async ($, on) => {
+  const clock = mock.clock(on)
+  let calls = 0
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('process.run', (_, e) => exited(e.argv[2] === 'catalog' ? CATALOG : ''))
+  on('prompt.read', () => ({ value: { text: 'polish my page', cursor: 0 } }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('model.complete', () => {
+    calls++
+    return { value: { isAnswered: false, text: '', usage: {} } } as never
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await clock.advance(4000)
+  expect(calls).toBe(1)
+  await $.prompt.submit(typed('polish my page'))
+  expect(calls).toBe(2)
+  await ui.unmount()
+})
+
+test('a follow-up is checked with the request before it, even in the same words', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('write a letter to my landlord'))
+  expect(s.prompts[0]).not.toMatch(/<previous_request>/)
+  await $.prompt.submit(typed('now improve this further'))
+  expect(s.prompts[1]).toMatch(/<previous_request>\nwrite a letter to my landlord\n[^]*<request>\nnow improve this further/)
+  await $.prompt.submit(typed('now improve this further'))
+  expect(s.prompts.length).toBe(3)
+  await ui.unmount()
+})
+
+test('where the box cannot be read, the message is checked as it is sent', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('polish my page'))
+  expect(s.prompts.length).toBe(1)
+  expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
+  await ui.unmount()
+})
+
+test('scripts, short replies, commands, events and mid-turn messages go straight in', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  await $.prompt.submit(typed('no strip drawn here'))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = '/unslop the whole page'
+  await s.clock.advance(3000)
+  await $.prompt.submit(typed('yes'))
+  await $.prompt.submit(typed('<ci-monitor-event>it has failed</ci-monitor-event>'))
+  await $.prompt.submit(typed('stop doing that now', { turnId: 't1' }))
+  await $.prompt.submit(typed('the task is done', { origin: { kind: 'task-notification' } }))
+  expect(s.prompts.length).toBe(0)
+  expect(s.sent.length).toBe(5)
+  expect(s.sent.every(m => !m.context?.length)).toBe(true)
+  await ui.unmount()
+})
+
+test('a failed check lets the message through', async ($, on) => {
+  const s = session(on, () => {
+    throw new Error('offline')
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'polish my page'
+  await s.clock.advance(5000)
+  expect(s.prompts.length).toBe(1)
+  await $.prompt.submit(typed('polish my page'))
+  expect(s.sent.map(m => m.text)).toEqual(['polish my page'])
+  expect(s.prompts.length).toBe(2)
+  expect(await ui.find({ type: 'Text', text: /finding skills/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a changed draft swaps its plugins, and Not now keeps one away', async ($, on) => {
+  let reply = 'qt@m'
+  const s = session(on, () => reply)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'make a qt app'
+  await s.clock.advance(3000)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  reply = 'none'
+  s.box = 'make a poem instead'
+  await s.clock.advance(3000)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  reply = 'qt@m'
+  s.box = 'make a qt window'
+  await s.clock.advance(3000)
+  await ui.press({ key: 'dismiss' })
+  s.box = 'make a qt window now'
+  await s.clock.advance(3000)
+  expect(s.prompts.length).toBe(4)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the marketplace is updated after two days and the shortlist rebuilt after two weeks', async ($, on) => {
+  const DAY = 24 * 60 * 60_000
+  const clock = mock.clock(on)
+  const date = { updated: clock.now() - 2 * DAY, picked: clock.now() - 13 * DAY }
+  const ran: string[] = []
+  const prompts: string[] = []
+  let canSave = true
+  on('command.list', () => ({ value: [...COMMANDS] }))
+  on('process.run', (_, e) => {
+    const what = e.argv[2] ?? ''
+    if (what === 'updated' || what === 'picked') return exited(new Date(date[what]).toISOString() + '\n')
+    if (what === 'candidates') return exited('## Design\ndesign@anthropic-plugin-directory: Installed\nposter@anthropic-plugin-directory: [Ann] Posters\n')
+    ran.push(e.argv.slice(2).join(' '))
+    if (what === 'marketplace') date.updated = clock.now()
+    if (what === 'shortlist' && !canSave) return { value: { ...exited('').value, exitCode: 1 } }
+    if (what === 'shortlist') date.picked = clock.now()
+    return exited('')
+  })
+  on('model.complete', (_, e) => {
+    prompts.push(e.prompt as never)
+    return answered('poster@anthropic-plugin-directory\n--force\n')
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await clock.advance(1)
+  expect(await ui.find({ type: 'Text', text: /plugin list updated \w{3} \d\d/ })).toBeDefined()
+  expect(ran).toEqual(['marketplace update claude-plugins-official'])
+  date.picked -= DAY
+  await clock.advance(DAY / 24)
+  expect(ran[1]).toBe('shortlist poster@anthropic-plugin-directory')
+  expect(prompts[0]).toBe('## Design\nposter@anthropic-plugin-directory: [Ann] Posters\n')
+
+  // A bad answer is paid for once, not every hour.
+  canSave = false
+  date.picked -= 14 * DAY
+  await clock.advance(DAY / 24)
+  await clock.advance(DAY / 24)
+  expect(prompts.length).toBe(2)
+  expect(ran.filter(r => r.startsWith('marketplace')).length).toBe(1)
+  await ui.unmount()
+})
+
+test('Add on a directory plugin installs it without a message to Claude', async ($, on) => {
+  const s = session(on, () => 'poster@anthropic-plugin-directory', '## Design\nposter@anthropic-plugin-directory: [Ann] Posters\n')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'make a poster today'
+  await s.clock.advance(4000)
+  await ui.press({ key: 'add-poster@anthropic-plugin-directory' })
+  expect(s.sent).toEqual([])
+  expect(s.ran.filter(r => r.includes('install'))).toEqual(['claude plugin install poster@anthropic-plugin-directory --scope user'])
+  expect(s.prompts.length).toBe(1)
+  expect(await ui.find({ key: 'add-poster@anthropic-plugin-directory' })).toBeUndefined()
+  await ui.unmount()
+})
+
+const SKILLS = ['sales:forecast', 'superpowers:writing-plans', 'unslop', 'ship-local', 'anthropic-skills:pdf'].map(name => ({ name, description: `About ${name} `.repeat(9), source: 'plugin' }))
+const attach = (type: string, text: string) => ({ type, text, origin: { kind: 'engine' } }) as never
+
+test('plugin skills are listed by name only, and Superpowers not at all', async ($, on) => {
+  on('command.list', () => ({ value: SKILLS as never }))
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  const listing = [
+    'Skills:',
+    '- unslop: Polish',
+    '- not a skill',
+    '- sales:forecast: Numbers',
+    'more: numbers',
+    '- superpowers:writing-plans: Plans',
+    '- ship-local (ship): Ships',
+    '- anthropic-skills:pdf: PDFs',
+    '',
+    'Served by servers:',
+    '- served:skill: Stays',
+  ].join('\n')
+  const { text } = await $.prompt.attachment(attach('skill_listing', listing))
+  expect(text).toMatch(/^Skills:\n- unslop: Polish\n- not a skill\n- More installed skills[^\n]*: sales:forecast\n- ship-local \(ship\): Ships\n- anthropic-skills:pdf: PDFs\n\nServed by servers:\n- served:skill: Stays$/)
+})
+
+test("Superpowers' introduction is cut and other plugins' context is kept", async ($, on) => {
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  const intro = '<EXTREMELY_IMPORTANT>\nYou have superpowers.\n<EXTREMELY-IMPORTANT>1%</EXTREMELY-IMPORTANT>\n</EXTREMELY_IMPORTANT>'
+  const cut = async (text: string) => (await $.prompt.attachment(attach('hook_additional_context', text))).text
+  expect(await cut(intro)).toBe(null)
+  expect(await cut(`Folder note\n${intro}\n# PlugHelp`)).toBe('Folder note\n# PlugHelp')
+  expect(await cut('# PlugHelp')).toBe('# PlugHelp')
+})
+
+test('Superpowers can only be picked when planning or debugging is mentioned', async ($, on) => {
+  const s = session(on, () => 'superpowers:writing-plans', '', SKILLS)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  for (const text of ['make my explanation shorter', 'plan the new checkout page', 'help me debug this', 'there is a bug here']) await $.prompt.submit(typed(text))
+  expect(s.prompts.map(p => /superpowers:/.test(p))).toEqual([false, true, true, true])
+  expect(s.sent.map(m => (m.context ?? []).length)).toEqual([0, 1, 1, 1])
+  await ui.unmount()
+})
