@@ -88,7 +88,7 @@ claude plugin install plughelp@plughelp --config checkWhileTyping=true --config 
 ## How it works
 
 1. **You send a message.** Haiku compares it with your skills. This can hold your message for a few seconds.
-2. **Claude is told what was picked**, and loads those skills before it starts.
+2. **Claude is told what was picked**, and loads those skills before it starts. The strip shows the picks, or says that no skill matched.
 3. **If a job has no skill**, a second check reads a shortlist of plugins. You get up to three **+ Add** buttons, or one when only part of your message has no skill.
 4. **When the work is done**, skills that fit the next step can get a **Run** button.
 

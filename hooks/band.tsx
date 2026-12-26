@@ -184,13 +184,13 @@ function pickFor($: EngineInterface, draft: string) {
   return last.found
 }
 
-async function show($: EngineInterface, found: string[], planned: string[]) {
+async function show($: EngineInterface, found: string[], noMatch = false) {
   await update($, picks, p => {
     const gone = [...(p.dismissed ?? []), ...p.added]
     const offered = found.filter(id => isPlugin(id) && !gone.includes(id))
     // Claude's own suggestions stay when these change.
     const others = p.suggested.filter(id => !p.offered?.includes(id))
-    return { ...p, checking: false, planned, offered, suggested: [...new Set([...others, ...offered])] }
+    return { ...p, checking: false, planned: found.filter(id => !isPlugin(id)), noMatch, offered, suggested: [...new Set([...others, ...offered])] }
   })
 }
 
@@ -218,7 +218,7 @@ async function readDraft($: EngineInterface) {
     await update($, picks, p => ({ ...p, checking: true }))
     const found = await pickFor($, text)
     // Sent or cleared meanwhile: the answer is no longer about this box.
-    if (checked === text) await show($, found, found.filter(id => !isPlugin(id)))
+    if (checked === text) await show($, found)
     else await update($, picks, p => ({ ...p, checking: false }))
   } finally {
     isChecking = false
@@ -376,11 +376,12 @@ export const register: Register = (on, options) => {
     checked = ''
     const text = withoutNotes(e.text)
     const isNew = isRequest(e, text) && (await isShown($))
-    await update($, picks, p => ({ ...p, planned: [], checking: isNew, suggested: p.suggested.filter(isPlugin) }))
+    await update($, picks, p => ({ ...p, planned: [], noMatch: false, checking: isNew, suggested: p.suggested.filter(isPlugin) }))
     if (!isNew) return next(e)
     // Usually answered already, while it was typed.
     const found = await pickFor($, text)
-    await show($, found, [])
+    // last.text is empty when the check failed, which is not the same as nothing fitting.
+    await show($, found, found.length === 0 && last.text !== '')
     // The next message follows this one, so the same words may need another answer.
     previous = text
     last.text = ''
@@ -404,7 +405,7 @@ export const register: Register = (on, options) => {
     if (e.props.hasSurvey) return next(e)
     // Other plugins share this slot. next(e) rejects only when nothing draws beneath.
     const below = await next(e).catch(() => undefined)
-    const { skills, searches, suggested, adding, added, planned = [], checking, refreshed, makers = {} } = await read($, picks)
+    const { skills, searches, suggested, adding, added, planned = [], noMatch, checking, refreshed, makers = {} } = await read($, picks)
     const { Box, Button, Text } = $.ui.resolve(e)
     const isDecember = new Date(await $.clock.now().catch(() => 0)).getMonth() === 11
     // One light before each name, like bulbs on a string.
@@ -434,15 +435,15 @@ export const register: Register = (on, options) => {
           )}
           {skills.length > 0 && (
             <Text dimColor wrap="truncate-end">
-              {lit(skills)}
+              {lit([...skills].reverse())}
             </Text>
           )}
           {searches > 0 && <Text>{searches === 1 ? '1 plugin search' : `${searches} plugin searches`}</Text>}
           {refreshed && <Text dimColor>plugin list updated {refreshed}</Text>}
         </Box>
-        {(planned.length > 0 || checking) && (
+        {(planned.length > 0 || checking || noMatch) && (
           <Box flexDirection="row" alignItems="center" gap={2}>
-            <Text dimColor>{checking ? `${isDecember ? '❄ ' : ''}finding skills…` : 'will use'}</Text>
+            <Text dimColor>{checking ? `${isDecember ? '❄ ' : ''}finding skills…` : planned.length > 0 ? 'picked' : 'no matching skill for this message'}</Text>
             {!checking && <Text wrap="truncate-end">{lit(planned.map(labelOf))}</Text>}
           </Box>
         )}

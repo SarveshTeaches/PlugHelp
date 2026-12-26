@@ -206,7 +206,7 @@ test('typing shows picks after a pause; plugins are read only when a job has no 
   expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: design:design-critique\./)
   s.box = ''
   await s.clock.advance(2000)
-  expect(await ui.find({ type: 'Text', text: /will use/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^picked/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -307,6 +307,40 @@ test('a note the app puts before a message is skipped, and the message is checke
   expect(s.prompts[0]).not.toMatch(/forked/)
   expect(s.sent[0]?.text).toMatch(/forked/)
   expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
+  await ui.unmount()
+})
+
+testDefaults('after sending, the strip says what was picked, or that nothing matched', async ($, on) => {
+  let reply = 'design:design-critique'
+  const s = session(on, () => {
+    if (reply === 'offline') throw new Error(reply)
+    return reply
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('polish my page'))
+  expect(await ui.find({ type: 'Text', text: /^picked/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /design-critique \(design\)/ })).toBeDefined()
+
+  reply = 'none'
+  await $.prompt.submit(typed('how does this work'))
+  expect(await ui.find({ type: 'Text', text: /no matching skill/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /design-critique/ })).toBeUndefined()
+
+  // A failed check is not the same as no match.
+  reply = 'offline'
+  await $.prompt.submit(typed('make a unity game'))
+  expect(await ui.find({ type: 'Text', text: /no matching skill/ })).toBeUndefined()
+  expect(s.sent.length).toBe(3)
+  await ui.unmount()
+})
+
+test('the skill loaded last comes first, so a long list never hides it', async ($, on) => {
+  mock.clock(on)
+  on('tool.call', () => ({ result: {} }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.tool.call({ tool: 'Skill', skill: 'dataviz' })
+  await $.tool.call({ tool: 'Skill', skill: 'unslop' })
+  expect(await ui.find({ type: 'Text', text: /unslop.*dataviz/ })).toBeDefined()
   await ui.unmount()
 })
 
