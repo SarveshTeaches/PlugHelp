@@ -1,53 +1,156 @@
 # PlugHelp
 
-Describe what you want; Claude picks and runs the matching skills from your installed plugins. No `/commands` needed.
+**Describe what you want. Claude picks the right skills from your plugins and uses them, so you don't have to type `/commands`.**
 
-> **Privacy:** while you type, your unsent draft is sent to Claude Haiku on your own Claude account whenever you pause for two seconds. It counts toward your usage. Details are under "What that sends" below.
+Works in [Claude Code](https://code.claude.com), in the terminal and the desktop app. [MIT license](LICENSE).
 
-- **Automatic:** at session start it adds a short rule (about 400 tokens) telling Claude to choose skills from your request and your project's code.
-- **Token-aware:** Claude loads only skills that improve the result and skips overlapping ones.
-- **Live strip:** a row above the message box shows which skills Claude picked this session.
-- **Reads as you type:** when you pause, a small model (Haiku) matches your draft to your skills and a shortlist of plugins. The strip shows the skills it **will use** and a **+ Add** button for each plugin that would help. Where the app doesn't let plugins read the box, this happens when you send.
-- **For any task:** writing, design, building, code, data, research and daily work each have their own matching rule. General questions get no skill, so they stay quick. Your previous request goes along with the draft (first 500 characters), so "now fine tune this" is understood.
-- **Uses the picks:** when you send, Claude is told which installed skills were picked and loads them. Your message isn't held; if it wasn't checked yet, sending waits for the check, a few seconds at most.
-- **What that sends:** your unsent draft and your skill list and the shortlist (about 8,000 tokens together with 185 skills and 60 plugins, cached for a few minutes) go to Haiku on your Claude account when you pause for two seconds. Small edits to a draft that was already checked reuse the answer. Drafts under three words and /commands are never sent.
-- **Shortlist:** up to three plugins in each of 20 categories, chosen from the plugin directory (about 7,300). A script sorts the copy Claude Code keeps on your computer by the words in each listing, then Haiku picks from the strongest 25 per category (about 18,000 tokens). This runs on first use, then once the list is two weeks old, while a session is open. The directory has no ratings, so the picks rest on descriptions alone. The list is `~/.claude/plugins/plughelp-directory.md`; the strip shows its date.
-- **Adding from the shortlist:** **+ Add** installs the plugin straight away, with no message to Claude. A plugin that uses an online account still asks you to sign in afterwards.
-- **Fresh marketplace:** the official catalog, which Claude searches when nothing else fits, is updated once it is two days old.
-- **Off until needed:** skills that come with a plugin are listed to Claude by name only, without descriptions. When a request needs one, it is picked and loaded. Nothing is uninstalled: typing its /command works as before, and the connectors a plugin brings stay on.
-- **Superpowers only for planning and debugging:** its session introduction and its skills are hidden from Claude unless a message mentions planning, debugging or a bug.
-- **Next steps:** when a job is done, installed skills that fit what comes next get a **Run** button on the strip.
-- **Missing a plugin?** It looks through every marketplace you have added, including Anthropic's official one (about 300 plugins, most made by other companies). Each **+ Add** button names the maker. Anthropic doesn't vouch for plugins it didn't make, a plugin can run code on your computer, and some need an account or a paid service, so check the maker first. Nothing is installed without your click or your yes in chat.
+> [!CAUTION]
+> # ⚠️ THIS PLUGIN USES YOUR TOKENS
+>
+> **PlugHelp sends your messages to Claude Haiku, a small AI model, on your own Claude account. This counts toward your usage limits or your bill.**
+>
+> | When | Estimated Haiku tokens |
+> |---|---|
+> | **Every message you send**, except short replies and `/commands` | **about 4,700** |
+> | When none of your skills fit part of a message | about 2,800 more |
+> | **The first time you use it**, then every two weeks | **about 18,000** |
+> | With "Check while typing" on (off by default) | another check each time you pause |
+>
+> It also adds about 700 tokens to Claude's own context at the start of each session. These numbers are for about 175 installed skills: fewer skills cost less, more cost more.
+>
+> **What Haiku sees:** your message, the start of the one before it, and the names and descriptions of your skills. If you turn on "Check while typing", it also sees **drafts you haven't sent**.
+
+[Install](#install) · [How it works](#how-it-works) · [Settings](#settings) · [Problems](#problems) · [Updates](#update-or-remove)
+
+## What it does
+
+You type a normal message:
+
+```text
+polish my page and make a small game in Unity
+```
+
+A strip above the message box shows what was picked, and offers a plugin for the part you have no skill for:
+
+```text
+PlugHelp   1 skill   ● frontend-design
+suggested   [ + Add unity by unity-technologies ]   [ Not now ]
+```
+
+(An example: your picks depend on the skills you have.)
+
+- **Picks skills for you** for writing, design, code, data, research and daily work. Questions get no skill, so they stay quick.
+- **Suggests a plugin** only when nothing you have fits. Nothing is installed without your click or your yes.
+- **Shortens Claude's skill list.** Skills from plugins are listed by name only until one is needed.
 
 ## Install
 
-Requires [Node.js](https://nodejs.org) on your PATH.
+You need **Claude Code** (built and tested on version 2.1.358) and **[Node.js](https://nodejs.org)**. To check that you have Node.js, run `node --version` in a terminal.
 
-At the prompt of a Claude Code terminal session (answer `y` to add the marketplace, then choose a scope):
+### In the desktop app
 
-    /plugin install plughelp --marketplace SarveshTeaches/PlugHelp
+1. Click **+** next to the message box, then **Plugins**.
+2. Choose **Add marketplace** and enter `SarveshTeaches/PlugHelp`.
+3. Choose **Add plugin** next to PlugHelp.
+4. Start a new session.
 
-From a shell:
+### In the terminal
 
-    claude plugin install plughelp --marketplace SarveshTeaches/PlugHelp
+1. Start Claude Code by running `claude`, then type:
 
-In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `SarveshTeaches/PlugHelp`, then **Add plugin**.
+   ```text
+   /plugin install plughelp --marketplace SarveshTeaches/PlugHelp
+   ```
 
-Start a new session afterwards. Remove it with `claude plugin uninstall plughelp@plughelp`.
+2. Answer `y` to add the marketplace, then choose who it's for. **User** makes it work in all your projects.
+3. Choose your [settings](#settings), or leave both off.
+4. Start a new session.
 
-## Updates
+### Check that it works
 
-Claude Code doesn't update plugins from personal repositories on its own unless you allow it. To get new versions automatically, do this once in a terminal session: run `/plugin`, open **Marketplaces**, choose `plughelp` and turn on auto-update.
+Look for **PlugHelp** above the message box. Then send something like `help me write a cover letter`. If you have a skill that fits, its name appears on the strip once Claude loads it.
 
-To update by hand, run these and then start a new session:
+## Settings
 
-    claude plugin marketplace update plughelp
-    claude plugin update plughelp@plughelp
+Both are **off** unless you turn them on.
 
-## Develop
+| Setting | What it does when on |
+|---|---|
+| `checkWhileTyping` | Shows the picks before you send. **Your unsent draft goes to Haiku each time you pause for two seconds, which uses more tokens.** |
+| `hideSuperpowers` | Hides the Superpowers plugin from Claude unless your message mentions planning, debugging or a bug. This saves tokens if you have Superpowers installed. |
 
-Run the tests with `node plughelp.test.js` and `claude plugin test .`
+You're asked about them when you install from a Claude Code terminal session. You can also set them from a normal terminal once PlugHelp is installed:
 
-## License
+```bash
+claude plugin install plughelp@plughelp --config checkWhileTyping=true --config hideSuperpowers=true
+```
 
-[MIT](LICENSE)
+## How it works
+
+1. **You send a message.** Haiku compares it with your skills. This can hold your message for a few seconds.
+2. **Claude is told what was picked**, and loads those skills before it starts.
+3. **If a job has no skill**, a second check reads a shortlist of plugins. You get up to three **+ Add** buttons, or one when only part of your message has no skill.
+4. **When the work is done**, skills that fit the next step can get a **Run** button.
+
+If a check fails, your message is still sent as normal.
+
+<details>
+<summary><b>What is sent to Haiku, in full</b></summary>
+
+- **First check:** your message (up to 4,000 characters), the first 500 characters of your previous message, and the names and short descriptions of your skills.
+- **Second check:** the same messages and the plugin shortlist.
+- **Every two weeks:** names and descriptions of public plugins, to rebuild the shortlist. Nothing of yours is in it.
+- **Never sent for a check:** messages under three words, and `/commands`.
+
+PlugHelp has no server of its own. Checks run through Claude Code on your account.
+
+</details>
+
+<details>
+<summary><b>Where the plugin suggestions come from</b></summary>
+
+The shortlist holds up to three plugins in each of 20 categories, out of about 7,300 in the plugin directory. A script on your computer sorts them by the words in their descriptions, then Haiku chooses from the strongest 25 in each category. The directory has no ratings, so the choices rest on descriptions alone. You can read the list in `~/.claude/plugins/plughelp-directory.md`.
+
+If nothing there fits, Claude can also search the marketplaces you have added. PlugHelp updates Anthropic's official one when it is two days old.
+
+</details>
+
+> [!IMPORTANT]
+> **Check who made a plugin before you add it.** Most are made by other people and companies, and Anthropic doesn't vouch for them. A plugin can run code on your computer, and some need an account or a paid service. Each **+ Add** button names the maker.
+
+## Problems
+
+| Problem | Try this |
+|---|---|
+| No strip above the message box | Start a new session. Check that `node --version` works and that Claude Code is up to date. |
+| It picked the wrong skill | Tell Claude not to use it, or type the `/command` you want. What you say always wins. |
+| It uses too many tokens | Turn off `checkWhileTyping`, or turn off plugins you don't use. Each skill adds to every check. |
+| The plugin suggestions are poor | Delete `~/.claude/plugins/plughelp-directory.md`. The list is rebuilt in your next session, using about 18,000 tokens. |
+
+**Known limits:** PlugHelp is new, and has only been tested on Windows. Haiku sometimes picks wrong. Found a problem? [Open an issue](https://github.com/SarveshTeaches/PlugHelp/issues) with your message and what it picked.
+
+## Update or remove
+
+To update, run these and start a new session:
+
+```bash
+claude plugin marketplace update plughelp
+claude plugin update plughelp@plughelp
+```
+
+To update automatically, type `/plugin` in a Claude Code terminal session, open **Marketplaces**, choose `plughelp` and turn on auto-update.
+
+To remove it:
+
+```bash
+claude plugin uninstall plughelp@plughelp
+```
+
+## For developers
+
+```bash
+node plughelp.test.js
+claude plugin test .
+```
+
+`hooks/band.tsx` holds the strip and the checks. `plughelp.js` holds the startup rule and the plugin search.

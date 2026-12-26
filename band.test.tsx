@@ -1,4 +1,8 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test as testDefaults } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+// Most tests run with both settings on; testDefaults is what a new user gets.
+const test = (name: string, body: TestBody) => testDefaults(name, { options: { checkWhileTyping: true, hideSuperpowers: true } }, body)
 
 const BAND = {
   plugin: 'plughelp',
@@ -141,18 +145,22 @@ const CATALOG = 'qt@m: [Qt Group] Qt apps\ndesign@m: Already installed through t
 const exited = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
 const answered = (text: string) => ({ value: { isAnswered: true, text, usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }) as never
 
-// A session with a box to type in, a catalog and a model that answers `reply`.
-function session(on: Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1], reply: () => string, catalog = CATALOG, commands: readonly object[] = COMMANDS) {
-  const seen = { box: '', prompts: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
+// A session with a box to type in, a catalog and a model that answers `reply`: its skills first, then, asked again, its plugins.
+function session(on: Parameters<TestBody>[1], reply: () => string, catalog: string | (() => string) = CATALOG, commands: readonly object[] = COMMANDS) {
+  const seen = { box: '', prompts: [] as string[], offers: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
   on('command.list', () => ({ value: [...commands, { name: 'clear', description: '', source: 'builtin' }] as never }))
   on('prompt.read', () => ({ value: { text: seen.box, cursor: 0 } }))
   on('process.run', (_, e) => {
     seen.ran.push(e.argv.join(' '))
-    return exited(e.argv[2] === 'catalog' ? catalog : '')
+    return exited(e.argv[2] !== 'catalog' ? '' : typeof catalog === 'string' ? catalog : catalog())
   })
   on('model.complete', (_, e) => {
-    seen.prompts.push(e.prompt as never)
-    return answered(reply())
+    const isOffer = /plugins that are not installed/.test(e.system ?? '')
+    seen[isOffer ? 'offers' : 'prompts'].push(e.prompt as never)
+    const lines = reply().split('\n')
+    const plugins = lines.filter(l => l.includes('@') || l === 'qt')
+    const skills = lines.filter(l => !plugins.includes(l))
+    return answered((isOffer ? plugins : [...skills, ...(plugins.length > 0 ? ['missing: an app'] : [])]).join('\n'))
   })
   on('prompt.submit', (_, e) => {
     seen.sent.push({ text: e.text, context: e.context })
@@ -161,8 +169,9 @@ function session(on: Parameters<Extract<Parameters<typeof test>[1], (...args: ne
   return seen
 }
 
-test('typing shows picks after a pause; sending reuses them and names the skills to Claude', async ($, on) => {
-  const s = session(on, () => 'design:design-critique\nclear\nmade-up\ndesign@m\nqt@m')
+test('typing shows picks after a pause; plugins are read only when a job has no skill; sending reuses them', async ($, on) => {
+  let reply = 'clear\nmade-up\ndesign@m\nqt@m'
+  const s = session(on, () => reply)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   s.box = 'fine tune'
   await s.clock.advance(3000)
@@ -174,22 +183,30 @@ test('typing shows picks after a pause; sending reuses them and names the skills
   await s.clock.advance(1000)
 
   expect(s.prompts.length).toBe(1)
-  expect(s.prompts[0]).toMatch(/unslop[^]*qt@m: \[Qt Group\] Qt apps[^]*fine tune the menu/)
-  expect(s.prompts[0]).not.toMatch(/Already installed|clear:/)
-  expect(await ui.find({ type: 'Text', text: /^● design-critique \(design\)$/ })).toBeDefined()
+  expect(s.prompts[0]).toMatch(/unslop[^]*fine tune the menu/)
+  expect(s.prompts[0]).not.toMatch(/qt@m|clear:/)
+  expect(s.offers.length).toBe(1)
+  expect(s.offers[0]).toMatch(/qt@m: \[Qt Group\] Qt apps[^]*fine tune the menu[^]*covers: an app/)
+  expect(s.offers[0]).not.toMatch(/Already installed|unslop/)
   expect((await ui.find({ key: 'add-qt@m' }))?.props.label).toBe('+ Add qt by Qt Group')
   expect(await ui.find({ key: 'add-design@m' })).toBeUndefined()
   await s.clock.advance(5000)
   expect(s.prompts.length).toBe(1)
 
-  await $.prompt.submit(typed('fine tune the menu'))
-  expect(s.prompts.length).toBe(1)
-  expect(s.sent[0]?.text).toBe('fine tune the menu')
+  reply = 'design:design-critique'
+  s.box = 'fine tune the footer'
+  await s.clock.advance(4000)
+  expect(await ui.find({ type: 'Text', text: /^● design-critique \(design\)$/ })).toBeDefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  expect(s.offers.length).toBe(1)
+
+  await $.prompt.submit(typed('fine tune the footer'))
+  expect(s.prompts.length).toBe(2)
+  expect(s.sent[0]?.text).toBe('fine tune the footer')
   expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: design:design-critique\./)
   s.box = ''
   await s.clock.advance(2000)
   expect(await ui.find({ type: 'Text', text: /will use/ })).toBeUndefined()
-  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -368,6 +385,73 @@ test('Add on a directory plugin installs it without a message to Claude', async 
   expect(s.ran.filter(r => r.includes('install'))).toEqual(['claude plugin install poster@anthropic-plugin-directory --scope user'])
   expect(s.prompts.length).toBe(1)
   expect(await ui.find({ key: 'add-poster@anthropic-plugin-directory' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a second job no installed skill covers gets one plugin, next to the skill for the first', async ($, on) => {
+  const s = session(on, () => 'unslop\nqt@m\nunity@m', 'qt@m: [Qt Group] Qt apps\nunity@m: [Unity] Games\n')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('polish my page and make a qt app'))
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: unslop\./)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  expect(await ui.find({ key: 'add-unity@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('when reading the plugins fails, the skills are still used', async ($, on) => {
+  const s = session(on, () => 'unslop\nqt@m', () => {
+    throw new Error('offline')
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('polish my page and make a qt app'))
+  expect(s.offers).toEqual([])
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: unslop\./)
+  await ui.unmount()
+})
+
+testDefaults('by default a draft is never read or sent, and Superpowers is left alone', async ($, on) => {
+  const s = session(on, () => 'superpowers:writing-plans', '', SKILLS)
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  s.box = 'make my explanation shorter'
+  await s.clock.advance(10_000)
+  expect(s.prompts.length).toBe(0)
+  await $.prompt.submit(typed(s.box))
+  expect(s.sent[0]?.context?.[0]).toMatch(/superpowers:writing-plans/)
+  const intro = '<EXTREMELY_IMPORTANT>\nYou have superpowers.\n</EXTREMELY_IMPORTANT>'
+  expect((await $.prompt.attachment(attach('hook_additional_context', intro))).text).toBe(intro)
+  expect((await $.prompt.attachment(attach('skill_listing', '- superpowers:writing-plans: Plans'))).text).toMatch(/by name only[^\n]*superpowers:writing-plans$/)
+  await ui.unmount()
+})
+
+testDefaults('the Christmas lights are up in December only', async ($, on) => {
+  const clock = mock.clock(on, { now: new Date(2026, 11, 31, 12).getTime() })
+  on('process.run', () => exited(''))
+  for (const isLit of [true, false]) {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect((await ui.find({ type: 'Text', text: /PlugHelp/ }))?.text.includes('🎄')).toBe(isLit)
+    await ui.unmount()
+    if (isLit) await clock.advance(24 * 60 * 60_000)
+  }
+})
+
+test('a name the model cut short counts when only one fits', async ($, on) => {
+  const skills = ['anthropic-skills:pptx', 'a:twin', 'b:twin'].map(name => ({ name, description: '', source: 'plugin' }))
+  const s = session(on, () => 'pptx\ntwin\nqt', CATALOG, skills)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('make slides and a qt app'))
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: anthropic-skills:pptx\./)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('skills that ship with Claude Code can be picked, its commands cannot', async ($, on) => {
+  const s = session(on, () => 'plugin-authoring\nclear', '', [{ name: 'plugin-authoring', description: 'Make a mod', source: 'builtin' }])
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('add a button to my plugin'))
+  expect(s.prompts[0]).toMatch(/plugin-authoring: Make a mod/)
+  expect(s.prompts[0]).not.toMatch(/clear:/)
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: plugin-authoring\./)
   await ui.unmount()
 })
 

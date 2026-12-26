@@ -1,8 +1,22 @@
 {
   "name": "plughelp",
   "displayName": "PlugHelp",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "license": "MIT",
   "description": "Picks and runs the right installed skills for each request, so you never type /commands. Offers to install a plugin when you don't have one that fits.",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "checkWhileTyping": {
+      "type": "boolean",
+      "title": "Check while typing",
+      "description": "Show the picks before you send. Your unsent draft goes to Claude Haiku on your account at each pause, which uses more tokens. Off: only sent messages are checked.",
+      "default": false
+    },
+    "hideSuperpowers": {
+      "type": "boolean",
+      "title": "Superpowers only for planning and debugging",
+      "description": "Saves tokens by hiding the Superpowers plugin from Claude unless a message mentions planning, debugging or a bug.",
+      "default": false
+    }
+  }
 }
