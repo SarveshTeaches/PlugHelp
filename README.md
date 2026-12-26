@@ -1,4 +1,9 @@
-# PlugHelp
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="PlugHelp" width="480">
+  </picture>
+</h1>
 
 **Describe what you want. Claude picks the right skills from your plugins and uses them, so you don't have to type `/commands`.**
 
