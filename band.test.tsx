@@ -281,9 +281,32 @@ test('where the box cannot be read, the message is checked as it is sent', async
   await ui.unmount()
 })
 
-test('scripts, short replies, commands, events and mid-turn messages go straight in', async ($, on) => {
+test('the first message waits for the app to show the session, then is checked', async ($, on) => {
   const s = session(on, () => 'unslop')
-  await $.prompt.submit(typed('no strip drawn here'))
+  let surfaces: string[] = []
+  on('session.surfaces', () => ({ value: surfaces }) as never)
+  const sending = $.prompt.submit(typed('polish my page'))
+  await s.clock.advance(500)
+  expect(s.sent.length).toBe(0)
+  surfaces = ['desktop']
+  await s.clock.advance(200)
+  await sending
+  expect(s.prompts.length).toBe(1)
+  expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
+})
+
+test('a script waits once, for two seconds, and is never checked', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  const sending = $.prompt.submit(typed('polish my page'))
+  await s.clock.advance(2000)
+  await sending
+  await $.prompt.submit(typed('polish my other page'))
+  expect(s.sent.length).toBe(2)
+  expect(s.prompts.length).toBe(0)
+})
+
+test('short replies, commands, events and mid-turn messages go straight in', async ($, on) => {
+  const s = session(on, () => 'unslop')
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   s.box = '/unslop the whole page'
   await s.clock.advance(3000)
@@ -292,7 +315,7 @@ test('scripts, short replies, commands, events and mid-turn messages go straight
   await $.prompt.submit(typed('stop doing that now', { turnId: 't1' }))
   await $.prompt.submit(typed('the task is done', { origin: { kind: 'task-notification' } }))
   expect(s.prompts.length).toBe(0)
-  expect(s.sent.length).toBe(5)
+  expect(s.sent.length).toBe(4)
   expect(s.sent.every(m => !m.context?.length)).toBe(true)
   await ui.unmount()
 })

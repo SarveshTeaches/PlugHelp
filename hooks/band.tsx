@@ -51,7 +51,18 @@ let isDrawn = false
 // The app sends its own events and scheduled tasks as <tagged> text. Messages sent while Claude works go in without delay.
 function isRequest(e: PromptSubmitInput) {
   const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'sdk' || e.origin.kind === 'bridge'
-  return isDrawn && isPerson && !e.isMeta && !e.command && !e.turnId && isCheckable(e.text)
+  return isPerson && !e.isMeta && !e.command && !e.turnId && isCheckable(e.text)
+}
+// The desktop app sends a new session's first message before it shows the session, so that one waits for the app.
+// Scripts look the same until then: they wait once, and are never checked.
+let hasWaited = false
+async function isShown($: EngineInterface) {
+  for (let waited = 0; !isDrawn && !hasWaited && waited < 2000; waited += 100) {
+    if ((await $.session.surfaces()).length > 0) return true
+    await $.clock.sleep(100)
+  }
+  hasWaited = true
+  return isDrawn
 }
 // "yes" or "go on" needs no tools; a /command already names its own.
 const isCheckable = (text: string) => !/^\s*(\/|<[a-z])/i.test(text) && text.trim().split(/\s+/).length > 2
@@ -361,7 +372,7 @@ export const register: Register = (on, options) => {
   // Run buttons belong to the last request; a new one makes them stale.
   on('prompt.submit', async ($, e, next) => {
     checked = ''
-    const isNew = isRequest(e)
+    const isNew = isRequest(e) && (await isShown($))
     await update($, picks, p => ({ ...p, planned: [], checking: isNew, suggested: p.suggested.filter(isPlugin) }))
     if (!isNew) return next(e)
     // Usually answered already, while it was typed.
