@@ -295,6 +295,21 @@ test('the first message waits for the app to show the session, then is checked',
   expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
 })
 
+test('a note the app puts before a message is skipped, and the message is checked', async ($, on) => {
+  const s = session(on, () => 'unslop')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const note = '<system-reminder>\nThe user forked this session.\n</system-reminder>\n'
+  await $.prompt.submit(typed(`${note}${note}polish my page`))
+  await $.prompt.submit(typed(`${note}hi`))
+  await $.prompt.submit(typed(`${note}<ci-monitor-event>it has failed</ci-monitor-event>`))
+  expect(s.prompts.length).toBe(1)
+  expect(s.prompts[0]).toMatch(/<request>\npolish my page\n/)
+  expect(s.prompts[0]).not.toMatch(/forked/)
+  expect(s.sent[0]?.text).toMatch(/forked/)
+  expect(s.sent[0]?.context?.[0]).toMatch(/unslop/)
+  await ui.unmount()
+})
+
 test('a script waits once, for two seconds, and is never checked', async ($, on) => {
   const s = session(on, () => 'unslop')
   const sending = $.prompt.submit(typed('polish my page'))

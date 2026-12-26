@@ -49,10 +49,12 @@ const LIGHTS = ['#d64545', '#2e9e5b', '#d9a21b']
 // Scripts draw no strip: nothing is read or checked there.
 let isDrawn = false
 // The app sends its own events and scheduled tasks as <tagged> text. Messages sent while Claude works go in without delay.
-function isRequest(e: PromptSubmitInput) {
+function isRequest(e: PromptSubmitInput, text: string) {
   const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'sdk' || e.origin.kind === 'bridge'
-  return isPerson && !e.isMeta && !e.command && !e.turnId && isCheckable(e.text)
+  return isPerson && !e.isMeta && !e.command && !e.turnId && isCheckable(text)
 }
+// A new or forked session's message can start with notes from the app, which the person never sees.
+const withoutNotes = (text: string) => text.replace(/^(\s*<system-reminder>[^]*?<\/system-reminder>)+\s*/, '')
 // The desktop app sends a new session's first message before it shows the session, so that one waits for the app.
 // Scripts look the same until then: they wait once, and are never checked.
 let hasWaited = false
@@ -372,14 +374,15 @@ export const register: Register = (on, options) => {
   // Run buttons belong to the last request; a new one makes them stale.
   on('prompt.submit', async ($, e, next) => {
     checked = ''
-    const isNew = isRequest(e) && (await isShown($))
+    const text = withoutNotes(e.text)
+    const isNew = isRequest(e, text) && (await isShown($))
     await update($, picks, p => ({ ...p, planned: [], checking: isNew, suggested: p.suggested.filter(isPlugin) }))
     if (!isNew) return next(e)
     // Usually answered already, while it was typed.
-    const found = await pickFor($, e.text)
+    const found = await pickFor($, text)
     await show($, found, [])
     // The next message follows this one, so the same words may need another answer.
-    previous = e.text
+    previous = text
     last.text = ''
     draft = ''
     stillFor = 0
