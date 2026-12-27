@@ -121,6 +121,28 @@ test('a new prompt clears skill suggestions and keeps plugin ones', async ($, on
   await ui.unmount()
 })
 
+// The app reloads by itself, and shows an error for this command.
+for (const [surface, reloads] of [['desktop', []], ['terminal', ['reload-plugins']]] as const) {
+  test('Add reloads the plugins only where the app does not: ' + surface, async ($, on) => {
+    const ran: string[] = []
+    on('command.list', () => ({ value: [...COMMANDS, { name: 'reload-plugins', description: '', source: 'builtin' }] as never }))
+    on('session.surfaces', () => ({ value: [surface] }) as never)
+    on('tool.call', () => bash('suggested: qt@m\n'))
+    on('process.run', () => exited(''))
+    on('command.run', (_, e) => {
+      ran.push(e.command)
+      return { text: '' }
+    })
+    const clock = mock.clock(on)
+    await $.tool.call({ tool: 'Bash', command: 'node "C:/x/plughelp.js" suggest qt@m' })
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    await ui.press({ key: 'add-qt@m' })
+    await clock.advance(100)
+    expect(ran).toEqual([...reloads])
+    await ui.unmount()
+  })
+}
+
 test('find leaves out plugins that are already installed', async ($, on) => {
   on('command.list', () => ({ value: [...COMMANDS] }))
   on('tool.call', () => bash('other output\ndesign@m: Design things\nqt@m: Qt apps\n'))
@@ -147,11 +169,12 @@ const answered = (text: string) => ({ value: { isAnswered: true, text, usage: { 
 
 // A session with a box to type in, a catalog and a model that answers `reply`: its skills first, then, asked again, its plugins.
 function session(on: Parameters<TestBody>[1], reply: () => string, catalog: string | (() => string) = CATALOG, commands: readonly object[] = COMMANDS) {
-  const seen = { box: '', wider: '', prompts: [] as string[], offers: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
+  const seen = { box: '', wider: '', isOffline: false, prompts: [] as string[], offers: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[]; attachments?: unknown }[], clock: mock.clock(on) }
   on('command.list', () => ({ value: [...commands, { name: 'clear', description: '', source: 'builtin' }] as never }))
   on('prompt.read', () => ({ value: { text: seen.box, cursor: 0 } }))
   on('process.run', (_, e) => {
     seen.ran.push(e.argv.join(' '))
+    if (seen.isOffline && e.argv.includes('install')) return { value: { ...exited('').value, exitCode: 1 } }
     return exited(e.argv[2] === 'directory' ? seen.wider : e.argv[2] !== 'catalog' ? '' : typeof catalog === 'string' ? catalog : catalog())
   })
   on('model.complete', (_, e) => {
@@ -163,7 +186,7 @@ function session(on: Parameters<TestBody>[1], reply: () => string, catalog: stri
     return answered((isOffer ? plugins : [...skills, ...(plugins.length > 0 ? ['missing: an app'] : [])]).join('\n'))
   })
   on('prompt.submit', (_, e) => {
-    seen.sent.push({ text: e.text, context: e.context })
+    seen.sent.push({ text: e.text, context: e.context, attachments: e.attachments })
     return { text: e.text }
   })
   return seen
@@ -231,6 +254,116 @@ test('the whole directory is searched even before there is a shortlist', async (
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await $.prompt.submit(typed('take my business calls'))
   expect(await ui.find({ key: 'add-phone@d' })).toBeDefined()
+  await ui.unmount()
+})
+
+// Answers the question PlugHelp asks before it lets a message go; undefined leaves it open.
+function answers(on: Parameters<TestBody>[1], pick: (options: string[]) => string | undefined) {
+  const asked: string[][] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const [q] = e.questions
+    const options = (q?.options ?? []).map(o => o.label)
+    asked.push(options)
+    const label = pick(options)
+    if (label === undefined) return new Promise(() => undefined) as never
+    return { result: { questions: e.questions, answers: { [q?.question ?? '']: label } } } as never
+  })
+  return asked
+}
+
+test('a message a plugin fits waits for an answer; Add installs it first and tells Claude', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  on('command.run', () => ({ text: '' }))
+  const asked = answers(on, options => {
+    expect(s.sent).toEqual([])
+    return options[0]
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const attachments = [{ type: 'image' }]
+  await $.prompt.submit(typed('make a qt app', { attachments }))
+  expect(asked).toEqual([['Add qt by Qt Group', 'Go on without']])
+  expect(s.ran.filter(r => r.includes('install'))).toEqual(['claude plugin install qt@m --scope user'])
+  expect(s.sent.length).toBe(1)
+  expect(s.sent[0]?.attachments).toEqual(attachments)
+  expect(s.sent[0]?.context?.join()).toMatch(/just added the plugin qt@m[^]*installed_plugins\.json/)
+  expect(await ui.find({ type: 'Text', text: /added qt/ })).toBeDefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Go on without sends the message, and that plugin is not asked about again', async ($, on) => {
+  const s = session(on, () => 'unslop\nqt@m')
+  const asked = answers(on, options => options.at(-1))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('polish it and make a qt app'))
+  expect(s.sent[0]?.context?.[0]).toMatch(/installed skills: unslop\./)
+  expect(s.sent[0]?.context?.[1]).toMatch(/without a plugin/)
+  await $.prompt.submit(typed('now make another qt app'))
+  expect(asked.length).toBe(1)
+  expect(s.sent.length).toBe(2)
+  expect(s.ran.some(r => r.includes('install'))).toBe(false)
+  expect(await ui.find({ key: 'add-qt@m' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('what the person types instead of picking reaches Claude', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  answers(on, () => 'use plain html')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('make a qt app'))
+  expect(s.sent[0]?.context?.join()).toMatch(/use plain html/)
+  await ui.unmount()
+})
+
+test('with no answer for ten minutes the message goes, and the buttons move to the strip', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  const asked = answers(on, () => undefined)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const sending = $.prompt.submit(typed('make a qt app'))
+  await s.clock.advance(599_000)
+  expect(s.sent).toEqual([])
+  await s.clock.advance(2000)
+  await sending
+  expect(s.sent[0]?.text).toBe('make a qt app')
+  expect(s.sent[0]?.context).toBeUndefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
+  await $.prompt.submit(typed('make a qt app please'))
+  expect(asked.length).toBe(1)
+  await ui.unmount()
+})
+
+test('a plugin added after the message went says to send it again', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  const toasts: string[] = []
+  on('command.run', () => ({ text: '' }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  let answer = (_: object) => {}
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => new Promise(resolve => {
+    answer = () => resolve({ result: { questions: e.questions, answers: { [e.questions[0]?.question ?? '']: 'Add qt by Qt Group' } } } as never)
+  }) as never)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const sending = $.prompt.submit(typed('make a qt app'))
+  await s.clock.advance(601_000)
+  await sending
+  expect(toasts).toEqual([])
+  answer({})
+  await s.clock.advance(1000)
+  expect(toasts).toEqual(['Added qt. Your message had already gone, so send it again to use the plugin.'])
+  await ui.unmount()
+})
+
+test('when adding fails the message still goes and the button stays', async ($, on) => {
+  const s = session(on, () => 'qt@m')
+  on('ui.toast', () => ({ value: undefined }))
+  s.isOffline = true
+  answers(on, options => options[0])
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('make a qt app'))
+  expect(s.sent[0]?.context).toBeUndefined()
+  expect(await ui.find({ key: 'add-qt@m' })).toBeDefined()
   await ui.unmount()
 })
 

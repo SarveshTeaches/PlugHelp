@@ -35,11 +35,18 @@ You type a normal message:
 polish my page and make a small game in Unity
 ```
 
-A strip above the message box shows what was picked, and offers a plugin for the part you have no skill for:
+You have no skill for the game, so before Claude starts you're asked:
+
+```text
+None of your skills cover part of this. Add a plugin before Claude starts?
+  Add unity by unity-technologies
+  Go on without
+```
+
+Then Claude gets to work, and a strip above the message box shows what was picked:
 
 ```text
 PlugHelp   1 skill   ● frontend-design
-suggested   [ + Add unity by unity-technologies ]   [ Not now ]
 ```
 
 (An example: your picks depend on the skills you have.)
@@ -94,7 +101,7 @@ claude plugin install plughelp@plughelp --config checkWhileTyping=true --config 
 
 1. **You send a message.** Haiku compares it with your skills. This can hold your message for a few seconds.
 2. **Claude is told what was picked**, and loads those skills before it starts. The strip shows the picks, or says that no skill matched.
-3. **If a job has no skill**, a second check reads a shortlist of plugins, plus the best matches from the whole plugin directory. You get up to three **+ Add** buttons, or one when only part of your message has no skill.
+3. **If a job has no skill**, a second check reads a shortlist of plugins, plus the best matches from the whole plugin directory. If something fits, Claude Code asks whether to add it **before your message goes to Claude**, so the plugin can help with that same message. You choose from up to three plugins, or go on without. With no answer for 10 minutes, your message is sent and the choices move to **+ Add** buttons on the strip.
 4. **When the work is done**, skills that fit the next step can get a **Run** button.
 
 If a check fails, your message is still sent as normal.
@@ -123,13 +130,16 @@ If nothing there fits, Claude can also search the marketplaces you have added. P
 </details>
 
 > [!IMPORTANT]
-> **Check who made a plugin before you add it.** Most are made by other people and companies, and Anthropic doesn't vouch for them. A plugin can run code on your computer, and some need an account or a paid service. Each **+ Add** button names the maker.
+> **Check who made a plugin before you add it.** Most are made by other people and companies, and Anthropic doesn't vouch for them. A plugin can run code on your computer, and some need an account or a paid service. Each choice names the maker.
+
+A plugin you add is used right away through its instructions. If it connects to another app or service, that part may need a new session.
 
 ## Problems
 
 | Problem | Try this |
 |---|---|
 | No strip above the message box | Start a new session. Check that `node --version` works and that Claude Code is up to date. |
+| The strip is missing in one session | Quit Claude and open it again, above all after an update. Picking still works without the strip. |
 | It picked the wrong skill | Tell Claude not to use it, or type the `/command` you want. What you say always wins. |
 | It uses too many tokens | Turn off `checkWhileTyping`, or turn off plugins you don't use. Each skill adds to every check. |
 | The plugin suggestions are poor | Delete `~/.claude/plugins/plughelp-directory.md`. The list is rebuilt in your next session, using about 18,000 tokens. |
