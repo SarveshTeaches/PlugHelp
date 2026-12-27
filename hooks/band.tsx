@@ -143,17 +143,22 @@ async function check($: EngineInterface, text: string) {
   if (!missing) return fits
   // Most requests stop above: the plugins are only read when a job has no skill. If this fails the skills still count.
   const have = new Set(commands.map(c => c.plugin))
-  const plugins = await offer($, have, `${request}\n\nNo installed skill covers: ${missing.slice(9, 200)}`).catch(() => [])
+  const plugins = await offer($, have, request, missing.slice(9, 200)).catch(() => [])
   return [...fits, ...plugins.slice(0, fits.length > 0 ? 1 : 3)]
 }
 
-async function offer($: EngineInterface, have: Set<string | undefined>, request: string) {
-  const catalog = await script($, 'catalog')
-  const plugins = catalog.split(/\r?\n/).filter(l => l.includes('@') && !have.has(l.split('@')[0]))
-  if (plugins.length === 0) return []
-  await learnMakers($, catalog)
-  const lines = await ask($, OFFER, ['Plugins not installed:', ...plugins].join('\n'), request)
-  return match(lines, plugins.map(l => l.split(': ')[0] ?? l))
+async function offer($: EngineInterface, have: Set<string | undefined>, request: string, missing: string) {
+  const idOf = (line: string) => line.split(': ')[0] ?? line
+  const [catalog, wider] = await Promise.all([script($, 'catalog'), script($, 'directory', missing).catch(() => '')])
+  const [plugins, all] = [catalog, wider].map(t => t.split(/\r?\n/).filter(l => l.includes('@') && !have.has(l.split('@')[0]))) as [string[], string[]]
+  // The shortlist holds only the best known few of each kind; these match the job itself. Kept apart, as the shortlist is cached.
+  const known = new Set(plugins.map(idOf))
+  const found = all.filter(l => !known.has(idOf(l)))
+  if (plugins.length + found.length === 0) return []
+  await learnMakers($, `${catalog}\n${wider}`)
+  const more = found.length > 0 ? `\n\nMore plugins not installed, found by searching for the job:\n${found.join('\n')}` : ''
+  const lines = await ask($, OFFER, ['Plugins not installed:', ...plugins].join('\n'), `${more}${request}\n\nNo installed skill covers: ${missing}`)
+  return match(lines, [...plugins, ...found].map(idOf))
 }
 
 // "qt@m: [Qt Group] ..." and "suggested: qt@m [Qt Group]" both name the maker, for the Add button.

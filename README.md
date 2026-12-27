@@ -17,7 +17,7 @@ Works in [Claude Code](https://code.claude.com), in the terminal and the desktop
 > | When | Estimated Haiku tokens |
 > |---|---|
 > | **Every message you send**, except short replies and `/commands` | **about 4,700** |
-> | When none of your skills fit part of a message | about 2,800 more |
+> | When none of your skills fit part of a message | about 3,200 more |
 > | **The first time you use it**, then every two weeks | **about 18,000** |
 > | With "Check while typing" on (off by default) | another check each time you pause |
 >
@@ -94,7 +94,7 @@ claude plugin install plughelp@plughelp --config checkWhileTyping=true --config 
 
 1. **You send a message.** Haiku compares it with your skills. This can hold your message for a few seconds.
 2. **Claude is told what was picked**, and loads those skills before it starts. The strip shows the picks, or says that no skill matched.
-3. **If a job has no skill**, a second check reads a shortlist of plugins. You get up to three **+ Add** buttons, or one when only part of your message has no skill.
+3. **If a job has no skill**, a second check reads a shortlist of plugins, plus the best matches from the whole plugin directory. You get up to three **+ Add** buttons, or one when only part of your message has no skill.
 4. **When the work is done**, skills that fit the next step can get a **Run** button.
 
 If a check fails, your message is still sent as normal.
@@ -103,7 +103,7 @@ If a check fails, your message is still sent as normal.
 <summary><b>What is sent to Haiku, in full</b></summary>
 
 - **First check:** your message (up to 4,000 characters), the first 500 characters of your previous message, and the names and short descriptions of your skills.
-- **Second check:** the same messages and the plugin shortlist.
+- **Second check:** the same messages, the plugin shortlist and up to eight plugins that match the job.
 - **Every two weeks:** names and descriptions of public plugins, to rebuild the shortlist. Nothing of yours is in it.
 - **Never sent for a check:** messages under three words, and `/commands`.
 
@@ -114,7 +114,9 @@ PlugHelp has no server of its own. Checks run through Claude Code on your accoun
 <details>
 <summary><b>Where the plugin suggestions come from</b></summary>
 
-The shortlist holds up to three plugins in each of 20 categories, out of about 7,300 in the plugin directory. A script on your computer sorts them by the words in their descriptions, then Haiku chooses from the strongest 25 in each category. The directory has no ratings, so the choices rest on descriptions alone. You can read the list in `~/.claude/plugins/plughelp-directory.md`.
+The shortlist holds up to three plugins in each of 20 categories, out of about 7,500 in the plugin directory. A script on your computer sorts them by the words in their descriptions, then Haiku chooses from the strongest 25 in each category. The directory has no ratings, so the choices rest on descriptions alone. You can read the list in `~/.claude/plugins/plughelp-directory.md`.
+
+When a job has no skill, the script also searches the whole directory for words that describe the job, and puts plugins marked as reviewed higher. This runs on your computer. Haiku then chooses from both lists, so a suggestion can be a plugin nobody has reviewed.
 
 If nothing there fits, Claude can also search the marketplaces you have added. PlugHelp updates Anthropic's official one when it is two days old.
 

@@ -147,12 +147,12 @@ const answered = (text: string) => ({ value: { isAnswered: true, text, usage: { 
 
 // A session with a box to type in, a catalog and a model that answers `reply`: its skills first, then, asked again, its plugins.
 function session(on: Parameters<TestBody>[1], reply: () => string, catalog: string | (() => string) = CATALOG, commands: readonly object[] = COMMANDS) {
-  const seen = { box: '', prompts: [] as string[], offers: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
+  const seen = { box: '', wider: '', prompts: [] as string[], offers: [] as string[], ran: [] as string[], sent: [] as { text: string; context?: readonly string[] }[], clock: mock.clock(on) }
   on('command.list', () => ({ value: [...commands, { name: 'clear', description: '', source: 'builtin' }] as never }))
   on('prompt.read', () => ({ value: { text: seen.box, cursor: 0 } }))
   on('process.run', (_, e) => {
     seen.ran.push(e.argv.join(' '))
-    return exited(e.argv[2] !== 'catalog' ? '' : typeof catalog === 'string' ? catalog : catalog())
+    return exited(e.argv[2] === 'directory' ? seen.wider : e.argv[2] !== 'catalog' ? '' : typeof catalog === 'string' ? catalog : catalog())
   })
   on('model.complete', (_, e) => {
     const isOffer = /plugins that are not installed/.test(e.system ?? '')
@@ -207,6 +207,30 @@ test('typing shows picks after a pause; plugins are read only when a job has no 
   s.box = ''
   await s.clock.advance(2000)
   expect(await ui.find({ type: 'Text', text: /^picked/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a job without a skill is also looked up in the whole directory, in the same check', async ($, on) => {
+  const s = session(on, () => 'phone@d\nqt@m')
+  s.wider = 'phone@d: [Call Co] Phone calls\nqt@m: [Qt Group] Qt apps\ndesign@d: [X] Already installed\n'
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('take my business calls'))
+  expect(s.ran.filter(r => / directory /.test(r))[0]).toMatch(/ directory an app$/)
+  expect(s.offers.length).toBe(1)
+  expect(s.offers[0]).toMatch(/phone@d: \[Call Co\] Phone calls/)
+  expect(JSON.stringify(s.offers[0]).split('qt@m').length).toBe(2)
+  expect(s.offers[0]).not.toMatch(/Already installed/)
+  expect((await ui.find({ key: 'add-phone@d' }))?.props.label).toBe('+ Add phone by Call Co')
+  expect((await ui.find({ key: 'add-qt@m' }))?.props.label).toBe('+ Add qt by Qt Group')
+  await ui.unmount()
+})
+
+test('the whole directory is searched even before there is a shortlist', async ($, on) => {
+  const s = session(on, () => 'phone@d', '')
+  s.wider = 'phone@d: [Call Co] Phone calls\n'
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.prompt.submit(typed('take my business calls'))
+  expect(await ui.find({ key: 'add-phone@d' })).toBeDefined()
   await ui.unmount()
 })
 

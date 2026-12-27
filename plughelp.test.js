@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { search, isOffered, makerOf, suggest, candidates, shortlist } = require('./plughelp.js');
+const { search, isOffered, makerOf, suggest, candidates, shortlist, searchDirectory } = require('./plughelp.js');
 
 const catalog = [
   { id: 'ui@m', name: 'frontend-design', description: 'Design beautiful websites' },
@@ -39,4 +39,14 @@ assert.deepStrictEqual(inCategory('Games and 3D'), ['unity-by-maker@anthropic-pl
 const small = [['Writing', groups[0][1]]];
 assert.strictEqual(shortlist(['prose-edit@anthropic-plugin-directory', 'made-up@anthropic-plugin-directory'], small), '## Writing\nprose-edit@anthropic-plugin-directory: [Maker] Edit prose');
 assert.strictEqual(shortlist(['made-up@anthropic-plugin-directory'], small), '', 'a bad answer keeps the old list');
+const calls = [
+  listing('Phone', 'Phone calls'),
+  listing('Dialer', 'Phone calls', { checks: { review: { state: 'done' } } }),
+  listing('Chat phone', 'Phone calls', { surfaces: ['claude_ai'] }),
+  listing('Nameless phone', 'Phone calls', { entry: undefined }),
+  listing('Mine', 'Phone calls'),
+  listing('Essay', 'Write'),
+];
+assert.deepStrictEqual(searchDirectory('phone calls', calls, new Set(['mine@anthropic-plugin-directory'])).map((p) => p.id), ['phone@anthropic-plugin-directory', 'dialer@anthropic-plugin-directory'], 'only what can be installed here');
+assert.strictEqual(searchDirectory('calls', calls, new Set())[0].id, 'dialer@anthropic-plugin-directory', 'reviewed first when they fit equally');
 console.log('ok');

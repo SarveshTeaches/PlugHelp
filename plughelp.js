@@ -1,6 +1,7 @@
 // No arguments: print the routing rule (SessionStart hook adds stdout to Claude's context).
 // "find <keywords>": list matching plugins that are not installed.
 // "catalog": print the shortlist of directory plugins, for the check in hooks/band.tsx.
+// "directory <words>": search the whole plugin directory, for a job no installed skill covers.
 // "candidates [n]": list the n strongest directory plugins in each category, for choosing the shortlist.
 // "shortlist <id>...": save the chosen ones. "picked": print when that was last done.
 // "updated": print when the official marketplace was last updated.
@@ -24,7 +25,7 @@ const STOP = new Set('a an and the for of to in on with my me make build create 
 
 const words = (value) => String(value || '').toLowerCase().match(/[a-z0-9]+/g) || [];
 
-function search(query, catalog, installed) {
+function search(query, catalog, installed, limit = 5) {
   const terms = [...new Set(words(query))].filter((w) => !STOP.has(w));
   const docs = catalog
     .filter((p) => !installed.has(p.id))
@@ -46,7 +47,7 @@ function search(query, catalog, installed) {
     }))
     .filter((d) => d.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+    .slice(0, limit);
 }
 
 function readJson(file) {
@@ -97,14 +98,26 @@ const CATEGORIES = {
   'Building for Claude': 'plugin skill skills mcp hooks agent agents prompt',
 };
 
+const isUsable = (p) => p.surfaces?.includes('claude_code') && p.entry;
+const isReviewed = (p) => p.checks?.review?.state === 'done';
+const toPlugin = (p) => ({ id: `${p.entry}@anthropic-plugin-directory`, description: p.summary, author: { name: p.publisher?.name }, source: { url: p.source?.repository?.url } });
+
+// Only about 1 in 7 were reviewed, so those win over others that fit about as well.
+function searchDirectory(query, listings, installed) {
+  const catalog = listings.filter(isUsable).map((p) => ({ ...toPlugin(p), name: p.name, isReviewed: isReviewed(p) }));
+  return search(query, catalog, installed, 40)
+    .sort((a, b) => b.score * (b.isReviewed ? 1.5 : 1) - a.score * (a.isReviewed ? 1.5 : 1))
+    .slice(0, 8);
+}
+
 // Free first pass: each plugin goes to the category its words fit best, and only the strongest go on to be judged.
 function candidates(listings, perCategory = 40) {
   const best = [];
   for (const p of listings) {
-    if (!p.surfaces?.includes('claude_code') || !p.entry) continue;
+    if (!isUsable(p)) continue;
     const name = new Set(words(p.name));
     const text = new Set(words(p.summary));
-    const reviewed = p.checks?.review?.state === 'done' ? 2 : 0;
+    const reviewed = isReviewed(p) ? 2 : 0;
     let found;
     for (const [category, list] of Object.entries(CATEGORIES)) {
       const fit = list.split(' ').reduce((sum, w) => sum + (name.has(w) ? 2 : 0) + (text.has(w) ? 1 : 0), 0);
@@ -113,7 +126,7 @@ function candidates(listings, perCategory = 40) {
     if (!found) continue;
     // Long names are mostly search words, not a better plugin.
     const stuffing = Math.max(0, words(p.name).length - 3);
-    best.push({ ...found, score: found.fit + reviewed - stuffing, id: `${p.entry}@anthropic-plugin-directory`, description: p.summary, author: { name: p.publisher?.name }, source: { url: p.source?.repository?.url } });
+    best.push({ ...found, score: found.fit + reviewed - stuffing, ...toPlugin(p) });
   }
   return Object.keys(CATEGORIES).map((category) => [
     category,
@@ -181,7 +194,7 @@ An explicit user instruction, including a /command they type, always wins.`;
 
 if (require.main === module) {
   const [command, ...rest] = process.argv.slice(2);
-  console.log(command === 'find' ? find(rest.join(' ')) : command === 'suggest' ? suggest(rest) : command === 'catalog' ? list() : command === 'candidates' ? sections(candidates(directory(), Number(rest[0]) || 40), 100) : command === 'shortlist' ? save(rest) : command === 'picked' ? picked() : command === 'updated' ? updated() : rule());
+  console.log(command === 'find' ? find(rest.join(' ')) : command === 'suggest' ? suggest(rest) : command === 'catalog' ? list() : command === 'directory' ? searchDirectory(rest.join(' '), directory(), load().installed).map((p) => line(p, 120)).join('\n') : command === 'candidates' ? sections(candidates(directory(), Number(rest[0]) || 40), 100) : command === 'shortlist' ? save(rest) : command === 'picked' ? picked() : command === 'updated' ? updated() : rule());
 }
 
-module.exports = { search, isOffered, makerOf, suggest, candidates, shortlist };
+module.exports = { search, isOffered, makerOf, suggest, candidates, shortlist, searchDirectory };
