@@ -1,7 +1,7 @@
 {
   "name": "plughelp",
   "displayName": "PlugHelp",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "license": "MIT",
   "description": "Picks and runs the right installed skills for each request, so you never type /commands. Offers to install a plugin when you don't have one that fits.",
   "types": "./types/index.d.ts",

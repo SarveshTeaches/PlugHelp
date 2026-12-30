@@ -71,6 +71,36 @@ test('Add installs the suggested plugin and says so', async ($, on) => {
   await ui.unmount()
 })
 
+for (const [os, finder] of [['Windows_NT', 'powershell'], [undefined, 'ps']] as const) {
+  test(`Add works with only the desktop app installed, so without a claude command: ${finder}`, async ($, on) => {
+    const app = '/apps/claude'
+    const ran: string[][] = []
+    const toasts: string[] = []
+    on('command.list', () => ({ value: [...COMMANDS] }))
+    on('tool.call', () => output)
+    on('ui.toast', (_, e) => {
+      toasts.push(e.text)
+      return { value: undefined }
+    })
+    on('env.get', () => ({ value: os }))
+    on('process.hookEnv', () => ({ value: { CLAUDE_PID: '42' } }))
+    on('process.run', (_, e) => {
+      ran.push([...e.argv])
+      if (e.argv[0] === 'claude') return { deny: 'failed to start: ENOENT' }
+      return { value: { exitCode: 0, stdout: e.argv[0] === app ? '' : `${app}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    await $.tool.call(suggest)
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    await ui.press({ key: 'add-unity@m' })
+    expect(toasts).toEqual([])
+    expect(ran.map(argv => argv[0])).toEqual(['claude', finder, app])
+    expect(ran[1]?.join(' ')).toMatch(/42/)
+    expect(ran[2]).toEqual([app, 'plugin', 'install', 'unity@m', '--scope', 'user'])
+    expect(await ui.find({ type: 'Text', text: /added unity/ })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
 test('a failed install keeps the button and shows why', async ($, on) => {
   on('command.list', () => ({ value: [...COMMANDS] }))
   const toasts: string[] = []

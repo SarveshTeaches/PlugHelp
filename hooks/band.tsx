@@ -112,6 +112,23 @@ const CURATE = `You choose the best plugins for an assistant that helps one pers
 const script = async ($: EngineInterface, ...args: string[]) =>
   (await $.process.run(['node', `${$.plugin.root}/plughelp.js`, ...args])).stdout
 
+// With only the desktop app installed there is no `claude` command, so use the program this session runs in.
+async function claude($: EngineInterface, args: string[], timeoutMs: number) {
+  try {
+    return await $.process.run(['claude', ...args], { timeoutMs })
+  } catch (error) {
+    if (!String(error).includes('failed to start')) throw error
+    const pid = Number((await $.process.hookEnv()).CLAUDE_PID)
+    const find =
+      (await $.env.get('OS')) === 'Windows_NT'
+        ? ['powershell', '-NoProfile', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Process -Id ${pid}).Path`]
+        : ['ps', '-o', 'comm=', '-p', String(pid)]
+    const program = (await $.process.run(find)).stdout.trim()
+    if (!program) throw error
+    return $.process.run([program, ...args], { timeoutMs })
+  }
+}
+
 let previous = '' // the last request sent, so "fine tune this" can be understood
 // The list comes first and is cached, so a second message soon after costs little.
 async function ask($: EngineInterface, system: string, list: string, request: string) {
@@ -252,7 +269,7 @@ async function refresh($: EngineInterface) {
   const ageOf = async (what: string) => (await $.clock.now()) - Date.parse((await script($, what)).trim())
   // Not a number when the official marketplace is not added.
   if ((await ageOf('updated')) >= 2 * DAY) {
-    await $.process.run(['claude', 'plugin', 'marketplace', 'update', 'claude-plugins-official'], { timeoutMs: 60_000 })
+    await claude($, ['plugin', 'marketplace', 'update', 'claude-plugins-official'], 60_000)
   }
   // Not a number when there is no shortlist yet.
   if (!((await ageOf('picked')) < 14 * DAY)) await rebuild($)
@@ -293,8 +310,7 @@ async function add($: EngineInterface, id: string) {
   const { adding } = await read($, picks)
   if (adding !== '') return false
   await update($, picks, p => ({ ...p, adding: id }))
-  const ran = await $.process
-    .run(['claude', 'plugin', 'install', id, '--scope', 'user'], { timeoutMs: 180_000 })
+  const ran = await claude($, ['plugin', 'install', id, '--scope', 'user'], 180_000)
     .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }))
   const ok = ran.exitCode === 0
   await update($, picks, p => ({

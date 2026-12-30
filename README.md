@@ -59,7 +59,7 @@ PlugHelp   1 skill   ● frontend-design
 
 You need:
 
-- **Claude Code** (built and tested on version 2.1.358)
+- **Claude Code**, up to date. It needs at least 2.1.287, and is built and tested on 2.1.358
 - **[Git](https://git-scm.com)**, which Claude Code uses to download PlugHelp
 - **[Node.js](https://nodejs.org)**, which PlugHelp runs on
 
@@ -145,7 +145,9 @@ A plugin you add is used right away through its instructions. If it connects to 
 | Problem | Try this |
 |---|---|
 | It won't install, or says `Command 'git' not found` | Install [Git](https://git-scm.com), quit Claude, open it again and retry. Enter the marketplace exactly as `SarveshTeaches/PlugHelp`. |
-| No strip above the message box | Start a new session. Check that `node --version` works and that Claude Code is up to date. |
+| No strip above the message box | Update Claude, quit it, open it again and start a new session in the **Code** tab. Versions before 2.1.287 can't show the strip. |
+| It never suggests a plugin, or shows a `node: command not found` error | Install [Node.js](https://nodejs.org), quit Claude and open it again. |
+| **Add** says `claude failed to start` | Update PlugHelp to 0.16.1 or newer. |
 | The strip is missing in one session | Quit Claude and open it again, above all after an update. Picking still works without the strip. |
 | It picked the wrong skill | Tell Claude not to use it, or type the `/command` you want. What you say always wins. |
 | It uses too many tokens | Turn off `checkWhileTyping`, or turn off plugins you don't use. Each skill adds to every check. |
